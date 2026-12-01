@@ -1,0 +1,15 @@
+{
+  "id": "iphone.html",
+  "name": "PS ERP",
+  "short_name": "PS ERP",
+  "lang": "ru",
+  "start_url": "iphone.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#18222c",
+  "theme_color": "#18222c",
+  "icons": [
+    { "src": "iphone-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "iphone-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

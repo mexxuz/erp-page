@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PS ERP</title>
+<!--
+  PS ERP ДЛЯ iPhone: веб-приложение «на экран Домой».
+
+  Делает три вещи, которых нет у страницы-входа в Telegram (index.html, её не трогаем):
+  вход по номеру и коду руководителя, разрешение на уведомления и подписку на них, а дальше
+  берёт приложение с сервера так же, как index.html. Адрес этой страницы постоянный, поэтому
+  вход и подписка переживают смену адреса сервера.
+-->
+<link rel="manifest" href="iphone.webmanifest">
+<link rel="apple-touch-icon" href="iphone-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="PS ERP">
+<meta name="theme-color" content="#18222c">
+<style id="ждём-стили">
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #18222c; color: #fff; font: 17px/1.45 -apple-system, system-ui, sans-serif; }
+  main { max-width: 420px; margin: 0 auto;
+         padding: max(32px, env(safe-area-inset-top)) 20px max(32px, env(safe-area-inset-bottom)); }
+  h1 { font-size: 28px; margin: 0 0 12px; }
+  p, li { color: #ffffffcc; }
+  p { margin: 0 0 16px; }
+  ol { padding-left: 20px; }
+  li { margin-bottom: 10px; }
+  input, button { box-sizing: border-box; width: 100%; font: inherit; border-radius: 12px; border: 0;
+                  padding: 15px 16px; margin: 0 0 12px; }
+  input { background: #ffffff1a; color: #fff; }
+  button { background: #2aabee; color: #fff; font-weight: 600; cursor: pointer; }
+  button.link { background: none; color: #6ab2f2; font-weight: 400; }
+  button:disabled { opacity: 0.5; }
+  .err { color: #ffb4a9; min-height: 1.45em; }
+</style>
+</head>
+<body>
+<main id="main"><p>Открываем ERP…</p></main>
+
+<script>
+(function () {
+  "use strict";
+
+  var ПАМЯТЬ = "erp-server";
+  var ПРОПУСК = "erp-token";
+  var сервер = "";
+
+  function взятьИзПамяти(ключ) {
+    try { return localStorage.getItem(ключ) || ""; } catch (e) { return ""; }
+  }
+  function запомнить(ключ, значение) {
+    try {
+      if (значение) { localStorage.setItem(ключ, значение); } else { localStorage.removeItem(ключ); }
+    } catch (e) { /* приватное окно */ }
+  }
+  function чисто(адрес) { return String(адрес || "").trim().replace(/\/+$/, ""); }
+
+  var пропуск = function () {
+    var т = взятьИзПамяти(ПРОПУСК);
+    return т.indexOf("pult.") === 0 ? т : "";
+  };
+
+  /* ---------------- рисование ---------------- */
+
+  function узел(тег, текст, класс) {
+    var у = document.createElement(тег);
+    if (текст) { у.textContent = текст; }
+    if (класс) { у.className = класс; }
+    return у;
+  }
+  function экран(заголовок, части) {
+    var main = document.getElementById("main");
+    main.textContent = "";
+    main.appendChild(узел("h1", заголовок));
+    части.forEach(function (ч) { main.appendChild(typeof ч === "string" ? узел("p", ч) : ч); });
+  }
+  function кнопка(текст, дело, класс) {
+    var б = узел("button", текст, класс);
+    б.type = "button";
+    б.onclick = function () { дело(б); };
+    return б;
+  }
+  function беда(текст) {
+    экран("ERP не отвечает", [текст, кнопка("Попробовать ещё раз", function () { location.reload(); })]);
+  }
+
+  /* ---------------- сервер ---------------- */
+
+  /* Где сейчас сервер: что выложено рядом, потом то, что сработало в прошлый раз (как index.html). */
+  function адреса() {
+    return fetch("server.json?t=" + Date.now(), { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .catch(function () { return null; })
+      .then(function (d) {
+        var список = [];
+        var свежий = чисто(d && d.server);
+        if (свежий) { список.push(свежий); }
+        var прошлый = чисто(взятьИзПамяти(ПАМЯТЬ));
+        if (прошлый && список.indexOf(прошлый) < 0) { список.push(прошлый); }
+        return список;
+      });
+  }
+
+  function взятьСтраницу(список, i) {
+    if (i >= список.length) { return Promise.reject(new Error("нет сервера")); }
+    return fetch(список[i] + "/miniapp?abs=1", { cache: "no-store" })
+      .then(function (r) {
+        if (!r.ok) { throw new Error("сервер ответил " + r.status); }
+        return r.text();
+      })
+      .then(function (html) {
+        сервер = список[i];
+        запомнить(ПАМЯТЬ, сервер);
+        return html;
+      }, function () { return взятьСтраницу(список, i + 1); });
+  }
+
+  function дверь(путь, тело) {
+    var шапка = {};
+    if (пропуск()) { шапка.Authorization = "Bearer " + пропуск(); }
+    var запрос = { headers: шапка, cache: "no-store" };
+    if (тело) {
+      запрос.method = "POST";
+      шапка["Content-Type"] = "application/json";
+      запрос.body = JSON.stringify(тело);
+    }
+    return fetch(сервер + путь, запрос).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (!r.ok) {
+          var e = new Error(typeof d.detail === "string" ? d.detail : "Сервер ответил " + r.status);
+          e.status = r.status;
+          throw e;
+        }
+        return d;
+      });
+    });
+  }
+
+  /* ---------------- вход: номер → код руководителя ---------------- */
+
+  function вход(готово) {
+    var номер = узел("input");
+    номер.type = "tel"; номер.placeholder = "+998 90 123 45 67"; номер.autocomplete = "tel";
+    var статус = узел("p", "", "err");
+
+    function шагНомер() {
+      экран("PS ERP", ["Введите номер телефона, записанный в вашей карточке в ERP.", номер,
+        кнопка("Получить код", function (б) {
+          if (!номер.value.trim()) { статус.textContent = "Впишите номер"; return; }
+          б.disabled = true; статус.textContent = "";
+          дверь("/api/pult/v1/login/start", { phone: номер.value }).then(шагКод, function (e) {
+            б.disabled = false; статус.textContent = e.message || "Нет связи с сервером";
+          });
+        }), статус]);
+    }
+
+    function шагКод(заявка) {
+      var код = узел("input");
+      код.type = "text"; код.inputMode = "numeric"; код.maxLength = 4; код.placeholder = "Код из 4 цифр";
+      код.autocomplete = "one-time-code";
+      статус.textContent = "";
+      экран("Код", ["Код для «" + (заявка.name_hint || "") + "» видит руководитель в ERP («Команда» → "
+          + "«Входы в Пульт»). Спросите у него и впишите. Код живёт 10 минут.", код,
+        кнопка("Войти", function (б) {
+          if (код.value.trim().length !== 4) { статус.textContent = "Код — 4 цифры"; return; }
+          б.disabled = true; статус.textContent = "";
+          дверь("/api/pult/v1/login/finish",
+              { request_id: заявка.request_id, code: код.value.trim(), device: "iPhone" })
+            .then(function (d) {
+              запомнить(ПРОПУСК, d.token);
+              готово();
+            }, function (e) {
+              б.disabled = false; статус.textContent = e.message || "Нет связи с сервером";
+              if (e.status === 410 || e.status === 404) { шагНомер(); }
+            });
+        }), статус,
+        кнопка("Другой номер", function () { статус.textContent = ""; шагНомер(); }, "link")]);
+      код.focus();
+    }
+
+    шагНомер();
+  }
+
+  /* ---------------- уведомления ---------------- */
+
+  function уметУведомления() {
+    return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  }
+  function вБайты(текст) {
+    var ровно = (текст + "===".slice((текст.length + 3) % 4)).replace(/-/g, "+").replace(/_/g, "/");
+    var сырое = atob(ровно);
+    var байты = new Uint8Array(сырое.length);
+    for (var i = 0; i < сырое.length; i++) { байты[i] = сырое.charCodeAt(i); }
+    return байты;
+  }
+  function изБайт(буфер) {
+    var строка = "";
+    var байты = new Uint8Array(буфер);
+    for (var i = 0; i < байты.length; i++) { строка += String.fromCharCode(байты[i]); }
+    return btoa(строка).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  /* Всё, что нужно до нажатия: на iPhone подписка обязана начаться прямо из нажатия, без ожиданий. */
+  function подготовить() {
+    return navigator.serviceWorker.register("push-sw.js")
+      .then(function () { return navigator.serviceWorker.ready; })
+      .then(function (reg) {
+        return дверь("/api/pult/v1/push/key").then(function (d) { return { reg: reg, key: d.key }; });
+      });
+  }
+
+  function подписать(что) {
+    var pm = что.reg.pushManager;
+    return pm.getSubscription().then(function (была) {
+      // Ключ сервера сменился (переезд на другой компьютер) — старая подписка мертва.
+      var прежний = была && была.options && была.options.applicationServerKey;
+      if (была && прежний && изБайт(прежний) !== что.key) {
+        return была.unsubscribe().then(function () { return null; });
+      }
+      return была;
+    }).then(function (была) {
+      return была || pm.subscribe({ userVisibleOnly: true, applicationServerKey: вБайты(что.key) });
+    }).then(function (sub) {
+      var j = sub.toJSON();
+      return дверь("/api/pult/v1/push/subscribe",
+        { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth });
+    });
+  }
+
+  function уведомления(дальше) {
+    if (!уметУведомления()) {
+      экран("Уведомления", ["Этот iPhone не умеет присылать уведомления из приложения. Нужна iOS 16.4 "
+        + "или новее: «Настройки» → «Основные» → «Обновление ПО».", кнопка("Открыть ERP", дальше)]);
+      return;
+    }
+    if (Notification.permission === "granted") {
+      // Каждое открытие подтверждает подписку; приложение из-за неё не задерживаем.
+      подготовить().then(подписать).catch(function () { /* повторим в следующий раз */ });
+      дальше();
+      return;
+    }
+    if (Notification.permission === "denied") {
+      экран("Уведомления выключены", ["Без них новые работы и поручения вы не увидите, пока сами не "
+        + "откроете приложение.", "Включите: «Настройки» → «Уведомления» → «PS ERP».",
+        кнопка("Открыть ERP", дальше)]);
+      return;
+    }
+    подготовить().then(function (что) {
+      var статус = узел("p", "", "err");
+      экран("Уведомления", ["Сюда будут приходить новые работы, поручения и приёмка — даже когда "
+          + "приложение закрыто.",
+        кнопка("Включить уведомления", function (б) {
+          б.disabled = true;
+          подписать(что).then(function () { проверка(дальше); }, function (e) {
+            if (Notification.permission === "denied") { уведомления(дальше); return; }
+            б.disabled = false;
+            статус.textContent = e.message || "Не получилось. Попробуйте ещё раз";
+          });
+        }), статус, кнопка("Позже", дальше, "link")]);
+    }).catch(function () {
+      // Сервер без уведомлений или пропуск умер: приложение само скажет, что не так.
+      дальше();
+    });
+  }
+
+  function проверка(дальше) {
+    var статус = узел("p", "", "err");
+    экран("Уведомления включены", ["Проверьте: пришлите себе пробное и сверните приложение.",
+      кнопка("Прислать пробное", function (б) {
+        б.disabled = true;
+        дверь("/api/pult/v1/push/test", {}).then(function (d) {
+          статус.textContent = d.sent ? "Отправлено" : "Сервер не смог отправить. Скажите руководителю.";
+          б.disabled = false;
+        }, function (e) { статус.textContent = e.message; б.disabled = false; });
+      }), статус, кнопка("Открыть ERP", дальше)]);
+  }
+
+  /* ---------------- приложение с сервера (как index.html) ---------------- */
+
+  function оживить(старый) {
+    var s = document.createElement("script");
+    for (var i = 0; i < старый.attributes.length; i++) {
+      s.setAttribute(старый.attributes[i].name, старый.attributes[i].value);
+    }
+    s.async = false;
+    s.text = старый.text;
+    return s;
+  }
+  function перенести(из, куда) {
+    Array.prototype.slice.call(из.childNodes).forEach(function (у) {
+      куда.appendChild(у.nodeName === "SCRIPT" ? оживить(у) : document.importNode(у, true));
+    });
+  }
+  function показать(html) {
+    var doc = new DOMParser().parseFromString(html, "text/html");
+    if (!doc.body || !doc.body.childNodes.length) { беда("Сервер прислал пустую страницу."); return; }
+    /* Мост приложения — тот же, что у Android (`window.Pult`): по нему ERP даёт кнопку выхода и
+       возвращает на вход, когда пропуск закрыт; прочитанная лента гасит число на значке. */
+    window.Pult = {
+      signOut: function () { запомнить(ПРОПУСК, ""); location.replace("iphone.html"); },
+      feedRead: function () {
+        if (navigator.clearAppBadge) { navigator.clearAppBadge().catch(function () {}); }
+      }
+    };
+    window.Pult.feedRead();
+    document.title = doc.title || "PS ERP";
+    var свои = document.getElementById("ждём-стили");
+    if (свои) { свои.remove(); }
+    document.body.textContent = "";
+    document.body.removeAttribute("style");
+    document.body.className = doc.body.className || "";
+    перенести(doc.head, document.head);
+    перенести(doc.body, document.body);
+  }
+
+  /* ---------------- запуск ---------------- */
+
+  var айфон = /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  var сЭкрана = navigator.standalone === true
+    || (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+
+  if (айфон && !сЭкрана) {
+    var шаги = узел("ol");
+    ["Откройте эту страницу в Safari.",
+     "Нажмите «Поделиться» (квадрат со стрелкой вверх). Если кнопки не видно — сначала «⋯».",
+     "Выберите «На экран „Домой“» и нажмите «Добавить».",
+     "Откройте значок PS ERP на экране телефона и войдите по своему номеру."
+    ].forEach(function (т) { шаги.appendChild(узел("li", т)); });
+    экран("PS ERP на iPhone", ["Приложение ставится значком на экран телефона, без App Store.", шаги]);
+    return;
+  }
+
+  адреса().then(function (список) {
+    return взятьСтраницу(список, 0).then(function (html) {
+      var открыть = function () { показать(html); };
+      var дальше = function () { уведомления(открыть); };
+      if (пропуск()) { дальше(); } else { вход(дальше); }
+    }, function () {
+      беда("Сервер конторы не отвечает. Проверьте связь и попробуйте ещё раз.");
+    });
+  });
+})();
+</script>
+</body>
+</html>

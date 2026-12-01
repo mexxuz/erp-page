@@ -25,6 +25,7 @@
   <h1>PS ERP</h1>
   <p>Приложение ERP для телефона на Android: ваши работы, поручения, приход и уход. Уведомления
      приходят сюда, а не в Telegram.</p>
+  <p><a href="iphone.html" style="color:#6ab2f2">У меня iPhone</a></p>
   <a class="btn" id="get" aria-disabled="true" href="#">Ищу сервер…</a>
   <ol>
     <li>Нажмите «Скачать» и откройте скачанный файл.</li>
@@ -35,6 +36,8 @@
   <p id="msg"></p>
 </main>
 <script>
+  // iPhone файл Android не поставит — сразу на свою страницу.
+  if (/iPhone|iPad|iPod/.test(navigator.userAgent)) { location.replace("iphone.html"); }
   fetch("server.json?t=" + Date.now()).then(function (r) { return r.json(); }).then(function (j) {
     var a = document.getElementById("get");
     a.href = j.server.replace(/\/$/, "") + "/app/ps-erp.apk";
