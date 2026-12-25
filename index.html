@@ -122,11 +122,29 @@
         });
     }
 
+    /* Какой вид ERP выбран на этом устройстве (`js/viewmode.js`). Открыли по ссылке на заказ или
+       отметку — всегда новый: прежний по ссылкам не открывается. Если вид только что переключили
+       кнопкой, ссылка, с которой приложение когда-то открыли, уже не в счёт. */
+    function выбранПрежний() {
+      try {
+        var сейчас = sessionStorage.getItem("erp-view-now");
+        sessionStorage.removeItem("erp-view-now");
+        if (localStorage.getItem("erp-view") !== "old") { return false; }
+        if (сейчас) { return true; }
+      } catch (e) { return false; }
+      var ссылка = /[?&](?:tgWebAppStartParam|startapp)=([^&]+)/
+        .exec(location.search + location.hash.replace("#", "&"));
+      return !ссылка || ссылка[1] === "app";
+    }
+    var прежний = выбранПрежний();
+
     /* Страница приложения с сервера. `abs=1` — чтобы ссылки на стили и
        скрипты были полными: короткие указывали бы сюда, где их нет. */
     function взять(адрес) {
-      return fetch(адрес + "/miniapp?abs=1", { cache: "no-store" })
+      return fetch(адрес + (прежний ? "/old?abs=1" : "/miniapp?abs=1"), { cache: "no-store" })
         .then(function (r) {
+          // Прежнего вида на сервере нет — открываем новый, а не «не отвечает».
+          if (прежний && r.status === 404) { прежний = false; return взять(адрес); }
           if (!r.ok) { throw new Error("сервер ответил " + r.status); }
           return r.text();
         });
