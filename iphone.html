@@ -8,7 +8,7 @@
   PS ERP ДЛЯ iPhone: веб-приложение «на экран Домой».
 
   Делает три вещи, которых нет у страницы-входа в Telegram (index.html, её не трогаем):
-  вход по номеру и коду руководителя, разрешение на уведомления и подписку на них, а дальше
+  вход по номеру и кнопке «Да, это я» в Telegram, разрешение на уведомления и подписку на них, а дальше
   берёт приложение с сервера так же, как index.html. Адрес этой страницы постоянный, поэтому
   вход и подписка переживают смену адреса сервера.
 -->
@@ -31,6 +31,11 @@
   input, button { box-sizing: border-box; width: 100%; font: inherit; border-radius: 12px; border: 0;
                   padding: 15px 16px; margin: 0 0 12px; }
   input { background: #ffffff1a; color: #fff; }
+  /* Код страны стоит в поле сам — как на входе приложения для Android (app/web/applogin/login.html). */
+  .phone { display: flex; align-items: center; background: #ffffff1a; border-radius: 12px; margin: 0 0 12px; }
+  .phone span { padding: 15px 4px 15px 16px; font-size: 20px; color: #ffffffcc; }
+  .phone input { background: none; margin: 0; padding-left: 4px; outline: none; }
+  .phone:focus-within { outline: 2px solid #ffffffcc; }
   button { background: #2aabee; color: #fff; font-weight: 600; cursor: pointer; }
   button.link { background: none; color: #6ab2f2; font-weight: 400; }
   button:disabled { opacity: 0.5; }
@@ -139,46 +144,61 @@
     });
   }
 
-  /* ---------------- вход: номер → код руководителя ---------------- */
+  /* ---------------- вход: номер → «Да, это я» в Telegram ---------------- */
 
   function вход(готово) {
     var номер = узел("input");
-    номер.type = "tel"; номер.placeholder = "+998 90 123 45 67"; номер.autocomplete = "tel";
+    номер.type = "tel"; номер.inputMode = "numeric"; номер.placeholder = "90 123 45 67";
+    номер.autocomplete = "tel-national";
+    номер.oninput = function () {
+      var ц = номер.value.replace(/\D/g, "");
+      if (ц.length > 9 && ц.indexOf("998") === 0) { ц = ц.slice(3); }
+      ц = ц.slice(0, 9);
+      номер.value = [ц.slice(0, 2), ц.slice(2, 5), ц.slice(5, 7), ц.slice(7, 9)].filter(Boolean).join(" ");
+    };
+    var поле = узел("div", "", "phone");
+    поле.appendChild(узел("span", "+998"));
+    поле.appendChild(номер);
     var статус = узел("p", "", "err");
 
     function шагНомер() {
-      экран("PS ERP", ["Введите номер телефона, записанный в вашей карточке в ERP.", номер,
-        кнопка("Получить код", function (б) {
-          if (!номер.value.trim()) { статус.textContent = "Впишите номер"; return; }
+      экран("PS ERP", ["Введите номер телефона, записанный в вашей карточке в ERP.", поле,
+        кнопка("Войти", function (б) {
+          var ц = номер.value.replace(/\D/g, "");
+          if (ц.length !== 9) { статус.textContent = "Наберите код оператора и номер — 9 цифр"; return; }
           б.disabled = true; статус.textContent = "";
-          дверь("/api/pult/v1/login/start", { phone: номер.value }).then(шагКод, function (e) {
+          дверь("/api/pult/v1/login/start", { phone: "+998" + ц }).then(шагКод, function (e) {
             б.disabled = false; статус.textContent = e.message || "Нет связи с сервером";
           });
         }), статус]);
     }
 
     function шагКод(заявка) {
-      var код = узел("input");
-      код.type = "text"; код.inputMode = "numeric"; код.maxLength = 4; код.placeholder = "Код из 4 цифр";
-      код.autocomplete = "one-time-code";
       статус.textContent = "";
-      экран("Код", ["Код для «" + (заявка.name_hint || "") + "» видит руководитель в ERP («Команда» → "
-          + "«Входы в Пульт»). Спросите у него и впишите. Код живёт 10 минут.", код,
-        кнопка("Войти", function (б) {
-          if (код.value.trim().length !== 4) { статус.textContent = "Код — 4 цифры"; return; }
-          б.disabled = true; статус.textContent = "";
-          дверь("/api/pult/v1/login/finish",
-              { request_id: заявка.request_id, code: код.value.trim(), device: "iPhone" })
-            .then(function (d) {
-              запомнить(ПРОПУСК, d.token);
-              готово();
-            }, function (e) {
-              б.disabled = false; статус.textContent = e.message || "Нет связи с сервером";
-              if (e.status === 410 || e.status === 404) { шагНомер(); }
-            });
-        }), статус,
-        кнопка("Другой номер", function () { статус.textContent = ""; шагНомер(); }, "link")]);
-      код.focus();
+      // Только кнопка «Да, это я» в Telegram, кода нет (Максим 26.12.2026): спрашиваем сервер раз в
+      // 2 секунды, пока этот шаг на экране.
+      var ждём = setInterval(function () {
+        дверь("/api/pult/v1/login/poll", { request_id: заявка.request_id, device: "iPhone" })
+          .then(function (d) {
+            if (!d.token) return;
+            clearInterval(ждём);
+            запомнить(ПРОПУСК, d.token);
+            готово();
+          }, function (e) {
+            if (e.status && e.status < 500) { clearInterval(ждём); статус.textContent = e.message || ""; }
+          });
+      }, 2000);
+      setTimeout(function () { clearInterval(ждём); }, 10 * 60 * 1000);
+      var части = ["" + (заявка.name_hint ? заявка.name_hint + ", м" : "М") + "ы написали вам в Telegram. Нажмите там "
+        + "«Да, это я» — приложение войдёт само."];
+      if (заявка.bot) {
+        части.push(кнопка("Открыть Телеграм", function () { location.href = "https://t.me/" + заявка.bot; }));
+      }
+      части.push(статус, кнопка("Другой номер", function () {
+        clearInterval(ждём);
+        статус.textContent = ""; шагНомер();
+      }, "link"));
+      экран("Подтвердите вход", части);
     }
 
     шагНомер();
